@@ -182,15 +182,5 @@ curl http://localhost:8000/tor-status
 
 ---
 
-## 🔮 Future Roadmap
 
-- [ ] Machine learning for threat classification
-- [ ] Real-time notifications (WebSocket)
-- [ ] Multi-language support
-- [ ] Blockchain analysis for crypto tracking
-- [ ] Mobile application
-- [ ] Advanced analytics dashboard
-- [ ] Multi-agency collaboration
-
----
 
