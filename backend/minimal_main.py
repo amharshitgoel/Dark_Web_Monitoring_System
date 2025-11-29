@@ -266,6 +266,7 @@ class DarkWebCrawler:
     def crawl_onion_sites(self, keywords, max_results=20):
         """Crawl real .onion sites using Torch search and Tor"""
         results = []
+        driver = None
         
         if not self.check_tor_connection():
             print("\nTor connection failed!")
@@ -282,6 +283,13 @@ class DarkWebCrawler:
             return []
         
         session = self.setup_tor_session()
+        
+        # Setup browser for screenshots
+        try:
+            driver = self.setup_tor_browser()
+            print("[+] Browser initialized for screenshots")
+        except Exception as e:
+            print(f"[!] Browser setup failed: {e}. Screenshots will be skipped.")
         
         for site_info in torch_sites[:max_results]:
             site_url = site_info['url']
@@ -300,8 +308,17 @@ class DarkWebCrawler:
                         if not content and site_info.get('description'):
                             content = site_info['description']
                         
-                        screenshot_filename = f"screenshot_{uuid.uuid4().hex[:8]}.png"
-                        screenshot_path = os.path.join(self.screenshots_dir, screenshot_filename)
+                        # Take screenshot
+                        screenshot_path = None
+                        if driver:
+                            try:
+                                driver.get(site_url)
+                                time.sleep(3)
+                                screenshot_path = self.take_screenshot(driver, site_url)
+                                if screenshot_path:
+                                    print(f"[+] Screenshot saved: {screenshot_path}")
+                            except Exception as e:
+                                print(f"[!] Screenshot failed: {str(e)[:50]}")
                         
                         results.append({
                             'url': site_url,
@@ -320,6 +337,13 @@ class DarkWebCrawler:
             except Exception as e:
                 print(f"[-] Error: {site_url} - {str(e)[:50]}")
                 continue
+        
+        if driver:
+            try:
+                driver.quit()
+                print("[+] Browser closed")
+            except:
+                pass
         
         print(f"[+] Successfully crawled {len(results)} sites via Torch")
         return results
@@ -560,6 +584,8 @@ class Case(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     assigned_to = Column(Integer, ForeignKey("users.id"))
     alert_ids = Column(Text)
+    report = Column(Text)
+    closed_at = Column(DateTime)
 
 @app.get("/users")
 def get_users(db: Session = Depends(get_db)):
@@ -605,6 +631,8 @@ def get_case_details(case_id: int, db: Session = Depends(get_db)):
         "created_at": case.created_at,
         "assigned_to": case.assigned_to,
         "assigned_to_name": assigned_user.username if assigned_user else "Unassigned",
+        "report": case.report,
+        "closed_at": case.closed_at,
         "alerts": [{
             "id": a.id,
             "content": a.content,
@@ -631,6 +659,25 @@ def create_case(case_data: CaseCreate, current_user: User = Depends(get_current_
     db.commit()
     db.refresh(new_case)
     return {"message": "Case created successfully", "case_id": new_case.id}
+
+class CaseCloseRequest(BaseModel):
+    report: str
+
+@app.put("/cases/{case_id}/close")
+def close_case(case_id: int, close_data: CaseCloseRequest, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Close case with report (Analyst only for assigned cases)"""
+    case = db.query(Case).filter(Case.id == case_id).first()
+    if not case:
+        raise HTTPException(status_code=404, detail="Case not found")
+    
+    if case.assigned_to != current_user.id and current_user.role != "Admin":
+        raise HTTPException(status_code=403, detail="You can only close cases assigned to you")
+    
+    case.status = "Closed"
+    case.report = close_data.report
+    case.closed_at = datetime.utcnow()
+    db.commit()
+    return {"message": "Case closed successfully"}
 
 @app.post("/crawl")
 def crawl_dark_web(request: CrawlRequest, db: Session = Depends(get_db)):
@@ -788,6 +835,17 @@ def delete_all_alerts(db: Session = Depends(get_db)):
     db.query(Alert).delete()
     db.commit()
     return {"message": f"Deleted {count} alerts successfully", "deleted_count": count}
+
+@app.delete("/admin/cases/{case_id}")
+def delete_case(case_id: int, current_user: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """Delete case (Admin only)"""
+    case = db.query(Case).filter(Case.id == case_id).first()
+    if not case:
+        raise HTTPException(status_code=404, detail="Case not found")
+    
+    db.delete(case)
+    db.commit()
+    return {"message": "Case deleted successfully"}
 
 @app.get("/admin/system-health")
 def get_system_health(current_user: User = Depends(require_admin)):

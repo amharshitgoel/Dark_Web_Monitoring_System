@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { FileText, Plus, Calendar, User } from 'lucide-react';
-import { casesAPI, alertsAPI } from '../utils/api';
+import { FileText, Plus, Calendar, User, Trash2 } from 'lucide-react';
+import { casesAPI, alertsAPI, authAPI } from '../utils/api';
 
 const Cases = () => {
   const [cases, setCases] = useState([]);
@@ -10,13 +10,31 @@ const Cases = () => {
   const [loading, setLoading] = useState(true);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showDetailsModal, setShowDetailsModal] = useState(false);
+  const [showCloseModal, setShowCloseModal] = useState(false);
   const [selectedCase, setSelectedCase] = useState(null);
+  const [caseToClose, setCaseToClose] = useState(null);
   const [newCase, setNewCase] = useState({ title: '', alert_ids: [], notes: '', assigned_to: '' });
   const [selectedAlerts, setSelectedAlerts] = useState([]);
+  const [userRole, setUserRole] = useState(null);
+  const [currentUserId, setCurrentUserId] = useState(null);
+  const [closeReport, setCloseReport] = useState('');
 
   useEffect(() => {
     fetchData();
+    fetchUserRole();
   }, []);
+
+  const fetchUserRole = async () => {
+    try {
+      const response = await authAPI.getMe();
+      setUserRole(response.data.role);
+      const userResponse = await casesAPI.getUsers();
+      const currentUser = userResponse.data.find(u => u.username === response.data.username);
+      if (currentUser) setCurrentUserId(currentUser.id);
+    } catch (error) {
+      console.error('Failed to fetch user role:', error);
+    }
+  };
 
   const fetchData = async () => {
     try {
@@ -72,6 +90,31 @@ const Cases = () => {
         ? prev.filter(id => id !== alertId)
         : [...prev, alertId]
     );
+  };
+
+  const handleDeleteCase = async (caseId) => {
+    if (!window.confirm('Are you sure you want to delete this case?')) return;
+    try {
+      await casesAPI.deleteCase(caseId);
+      fetchData();
+    } catch (error) {
+      console.error('Failed to delete case:', error);
+      alert('Failed to delete case. Admin access required.');
+    }
+  };
+
+  const handleCloseCase = async (e) => {
+    e.preventDefault();
+    try {
+      await casesAPI.closeCase(caseToClose.id, closeReport);
+      setShowCloseModal(false);
+      setCloseReport('');
+      setCaseToClose(null);
+      fetchData();
+    } catch (error) {
+      console.error('Failed to close case:', error);
+      alert('Failed to close case. You can only close cases assigned to you.');
+    }
   };
 
   const getStatusColor = (status) => {
@@ -155,7 +198,26 @@ const Cases = () => {
                 </div>
               )}
 
-              <div className="mt-4 flex justify-end">
+              <div className="mt-4 flex justify-between items-center">
+                <div className="flex space-x-2">
+                  {userRole === 'Admin' && (
+                    <button
+                      onClick={() => handleDeleteCase(case_.id)}
+                      className="text-red-400 hover:text-red-300 text-sm font-medium flex items-center"
+                    >
+                      <Trash2 className="h-4 w-4 mr-1" />
+                      Delete
+                    </button>
+                  )}
+                  {(userRole === 'Analyst' || userRole === 'Admin') && case_.status !== 'Closed' && case_.assigned_to === currentUserId && (
+                    <button
+                      onClick={() => { setCaseToClose(case_); setShowCloseModal(true); }}
+                      className="text-green-400 hover:text-green-300 text-sm font-medium flex items-center"
+                    >
+                      Close Case
+                    </button>
+                  )}
+                </div>
                 <button 
                   onClick={() => handleViewDetails(case_.id)}
                   className="text-blue-400 hover:text-blue-300 text-sm font-medium"
@@ -314,6 +376,19 @@ const Cases = () => {
                 </div>
               )}
 
+              {/* Report */}
+              {selectedCase.report && (
+                <div>
+                  <h3 className="text-lg font-semibold text-white mb-2">Investigation Report</h3>
+                  <div className="bg-green-900/20 border border-green-700 rounded-lg p-4">
+                    <p className="text-gray-300 whitespace-pre-wrap">{selectedCase.report}</p>
+                    {selectedCase.closed_at && (
+                      <p className="text-sm text-gray-400 mt-3">Closed on: {new Date(selectedCase.closed_at).toLocaleString()}</p>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* Linked Alerts */}
               <div>
                 <h3 className="text-lg font-semibold text-white mb-3">Linked Alerts ({selectedCase.alerts?.length || 0})</h3>
@@ -354,6 +429,52 @@ const Cases = () => {
                 Close
               </button>
             </div>
+          </motion.div>
+        </div>
+      )}
+
+      {/* Close Case Modal */}
+      {showCloseModal && caseToClose && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="bg-dark-800 rounded-lg p-6 w-full max-w-2xl mx-4 border border-dark-700"
+          >
+            <h2 className="text-xl font-bold text-white mb-4">Close Case: {caseToClose.title}</h2>
+            <form onSubmit={handleCloseCase} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-2">
+                  Investigation Report *
+                </label>
+                <textarea
+                  className="w-full px-3 py-2 bg-dark-700 border border-dark-600 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-green-500"
+                  rows="8"
+                  placeholder="Enter your investigation findings and conclusions..."
+                  value={closeReport}
+                  onChange={(e) => setCloseReport(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="text-sm text-gray-400">
+                <p>⚠️ Closing this case will mark it as completed and add your report.</p>
+              </div>
+              <div className="flex justify-end space-x-3">
+                <button
+                  type="button"
+                  onClick={() => { setShowCloseModal(false); setCloseReport(''); setCaseToClose(null); }}
+                  className="px-4 py-2 text-gray-400 hover:text-white"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700"
+                >
+                  Close Case
+                </button>
+              </div>
+            </form>
           </motion.div>
         </div>
       )}

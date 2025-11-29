@@ -36,6 +36,8 @@ export const casesAPI = {
   getCaseDetails: (id) => api.get(`/cases/${id}`),
   createCase: (caseData) => api.post('/cases/create', caseData),
   updateCase: (id, updateData) => api.put(`/cases/${id}`, updateData),
+  deleteCase: (id) => api.delete(`/admin/cases/${id}`),
+  closeCase: (id, report) => api.put(`/cases/${id}/close`, { report }),
   getUsers: () => api.get('/users'),
 };
 
